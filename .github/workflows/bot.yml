@@ -9,12 +9,14 @@ concurrency:
   group: bot-runner
   cancel-in-progress: true
 
+permissions:
+  contents: write
+  actions: write
+
 jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -25,10 +27,28 @@ jobs:
       - name: install
         run: pip install -r requirements.txt
 
-      - name start bot
+      - name: watchdog
         env:
-          BOT_TOKEN: ${{ 8976427792:AAE2tgrGLqLejoyOzrbUXfQclksELaamX-c }}
-          OWNER_ID: "7823717702"
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          TOKEN="${GH_TOKEN:-$GITHUB_TOKEN}"
+          (
+            sleep 19200
+            echo "$(date -u) dispatching successor" >> /tmp/watchdog.log
+            curl -sS -X POST \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/$REPO/actions/workflows/bot.yml/dispatches" \
+              -d "{\"ref\":\"$BRANCH\"}" >> /tmp/watchdog.log 2>&1
+            echo "$(date -u) dispatched" >> /tmp/watchdog.log
+          ) &
+          echo $! > /tmp/watchdog.pid
+
+      - name: start bot
+        env:
           DB_PATH: bot.db
           PYTHONUNBUFFERED: "1"
         run: |
@@ -37,7 +57,7 @@ jobs:
 
           python main.py &
           BOT=$!
-          echo "pid=$BOT"
+          echo "bot pid=$BOT"
 
           while kill -0 $BOT 2>/dev/null; do
             sleep 300
@@ -49,3 +69,9 @@ jobs:
               fi
             fi
           done
+
+      - name: report
+        if: always()
+        run: |
+          echo "--- watchdog ---"
+          cat /tmp/watchdog.log 2>/dev/null || echo "no log"
