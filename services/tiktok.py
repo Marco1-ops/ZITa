@@ -3,7 +3,7 @@ import re
 
 from utils.http import fetch_json, fetch_text
 
-TIKWM = "https://api.tikwm.com/api"
+TIKWM = "https://www.tikwm.com/api"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
@@ -27,20 +27,32 @@ def _dig(obj, key):
     return None
 
 
+def _pack(usr: dict, st: dict) -> dict:
+    return {
+        "id": usr.get("id"),
+        "unique_id": usr.get("uniqueId"),
+        "nickname": usr.get("nickname"),
+        "signature": usr.get("signature"),
+        "verified": usr.get("verified"),
+        "private": usr.get("privateAccount"),
+        "region": usr.get("region"),
+        "avatar": usr.get("avatarLarger") or usr.get("avatarThumb"),
+        "followers": st.get("followerCount"),
+        "following": st.get("followingCount"),
+        "likes": st.get("heartCount"),
+        "videos": st.get("videoCount"),
+    }
+
+
 async def get_user(username: str):
     u = clean(username)
     data = await fetch_json(f"{TIKWM}/user/info?unique_id={u}")
     if data and data.get("data"):
         d = data["data"]
-        st = d.get("stats") or {}
-        return {
-            "id": d.get("id"), "unique_id": d.get("uniqueId"), "nickname": d.get("nickname"),
-            "signature": d.get("signature"), "verified": d.get("verified"),
-            "private": d.get("privateAccount"), "region": d.get("region"),
-            "avatar": d.get("avatarLarger"), "followers": st.get("followerCount"),
-            "following": st.get("followingCount"), "likes": st.get("heartCount"),
-            "videos": st.get("videoCount"),
-        }
+        usr = d.get("user") or d
+        if usr.get("uniqueId"):
+            return _pack(usr, d.get("stats") or {})
+
     html = await fetch_text(f"https://www.tiktok.com/@{u}", headers={"User-Agent": UA})
     if not html:
         return None
@@ -52,17 +64,10 @@ async def get_user(username: str):
     except Exception:
         return None
     info = _dig(payload, "userInfo") or {}
-    user, st = info.get("user") or {}, info.get("stats") or {}
-    if not user:
+    usr, st = info.get("user") or {}, info.get("stats") or {}
+    if not usr:
         return None
-    return {
-        "id": user.get("id"), "unique_id": user.get("uniqueId"), "nickname": user.get("nickname"),
-        "signature": user.get("signature"), "verified": user.get("verified"),
-        "private": user.get("privateAccount"), "region": user.get("region"),
-        "avatar": user.get("avatarLarger"), "followers": st.get("followerCount"),
-        "following": st.get("followingCount"), "likes": st.get("heartCount"),
-        "videos": st.get("videoCount"),
-    }
+    return _pack(usr, st)
 
 
 async def get_posts(username: str, count: int = 6):
@@ -73,8 +78,11 @@ async def get_posts(username: str, count: int = 6):
     out = []
     for v in (data["data"].get("videos") or [])[:count]:
         out.append({
-            "desc": v.get("title"), "play": v.get("play_count"), "likes": v.get("digg_count"),
-            "comments": v.get("comment_count"), "cover": v.get("cover"),
+            "desc": v.get("title"),
+            "play": v.get("play_count"),
+            "likes": v.get("digg_count"),
+            "comments": v.get("comment_count"),
+            "cover": v.get("cover"),
             "url": f"https://www.tiktok.com/@{u}/video/{v.get('video_id')}",
         })
     return out
