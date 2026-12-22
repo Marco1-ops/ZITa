@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "0 */5 * * *"
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/bot.yml"
 
 concurrency:
   group: bot-runner
