@@ -17,6 +17,10 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    env:
+      DB_PATH: bot.db
+      PYTHONUNBUFFERED: "1"
+      GH_TOKEN: ${{ secrets.GH_PAT }}
     steps:
       - uses: actions/checkout@v4
 
@@ -27,51 +31,30 @@ jobs:
       - name: install
         run: pip install -r requirements.txt
 
-      - name: watchdog
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
-        run: |
-          TOKEN="${GH_TOKEN:-$GITHUB_TOKEN}"
-          (
-            sleep 19200
-            echo "$(date -u) dispatching successor" >> /tmp/watchdog.log
-            curl -sS -X POST \
-              -H "Authorization: Bearer $TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/$REPO/actions/workflows/bot.yml/dispatches" \
-              -d "{\"ref\":\"$BRANCH\"}" >> /tmp/watchdog.log 2>&1
-            echo "$(date -u) dispatched" >> /tmp/watchdog.log
-          ) &
-          echo $! > /tmp/watchdog.pid
-
-      - name: start bot
-        env:
-          DB_PATH: bot.db
-          PYTHONUNBUFFERED: "1"
+      - name: run
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
 
           python main.py &
           BOT=$!
-          echo "bot pid=$BOT"
 
-          while kill -0 $BOT 2>/dev/null; do
+          (
+            sleep 19200
+            curl -sS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN:-$GITHUB_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: application/json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/bot.yml/dispatches" \
+              --data "{\"ref\":\"$GITHUB_REF_NAME\"}"
+            echo dispatched
+          ) &
+
+          while kill -0 "$BOT" 2>/dev/null; do
             sleep 300
-            if [ -f bot.db ]; then
-              git add -f bot.db
-              if git commit -q -m "db $(date -u +%FT%T)" 2>/dev/null; then
-                git pull --rebase --autostash -q 2>/dev/null || true
-                git push -q 2>/dev/null || true
-              fi
-            fi
+            git add -f bot.db 2>/dev/null || true
+            git commit -q -m "db $(date -u +%FT%T)" 2>/dev/null || true
+            git pull --rebase --autostash -q 2>/dev/null || true
+            git push -q 2>/dev/null || true
           done
-
-      - name: report
-        if: always()
-        run: |
-          echo "--- watchdog ---"
-          cat /tmp/watchdog.log 2>/dev/null || echo "no log"
